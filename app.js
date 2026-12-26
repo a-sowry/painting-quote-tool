@@ -41,6 +41,7 @@
     }
   }
   var state = load() || defaults()
+  function setRoofAddons(v) { state.services.forEach(function (s) { if (P.ROOF_ADDONS.indexOf(s.id) >= 0) s.enabled = v }) }
   // make sure older / pulled data has every field
   function normalise() {
     state.rates = Object.assign({}, P.DEFAULT_RATES, state.rates)
@@ -48,11 +49,23 @@
     if (!state.draft) state.draft = newDraft()
     if (!state.draft.job.custom) state.draft.job.custom = []
     if (!state.services) state.services = P.defaultServices()
-    P.defaultServices().forEach(function (d) { if (!state.services.some(function (x) { return x.id === d.id })) state.services.push(d) })
+    var defs = P.defaultServices(), oldRoof = state.services.filter(function (x) { return x.id === 'roof' && x.group !== 'roof' })[0]
+    defs.forEach(function (d, n) {
+      if (state.services.some(function (x) { return x.id === d.id })) return
+      var prev = n ? state.services.findIndex(function (x) { return x.id === defs[n - 1].id }) : -1
+      state.services.splice(prev < 0 ? state.services.length : prev + 1, 0, d)
+    })
+    if (oldRoof) { // saved before roofs had their own coating and extras
+      oldRoof.group = 'roof'
+      if (oldRoof.paint === 'exterior') oldRoof.paint = 'roof'
+      if (Number(oldRoof.rate) === 16) oldRoof.rate = 10 // the old demo figure, never changed by the painter
+      if (oldRoof.enabled !== false) setRoofAddons(true)
+    }
     if (state.onboarded === undefined) state.onboarded = false
     if (!state.profile) state.profile = defaultProfile()
     if (!state.profile.homes) state.profile.homes = { qld: false, brick: false, unit: false }
     if (!state.products || !state.products.length) state.products = defaults().products
+    if (!state.products.some(function (p) { return p.category === 'roof' })) state.products.push(defaults().products.filter(function (p) { return p.category === 'roof' })[0])
     if (!state.quotes) state.quotes = []
     if (!state.pendingQ) state.pendingQ = []
   }
@@ -77,10 +90,11 @@
     var p = state.profile, on = function (id, v) { state.services.forEach(function (s) { if (s.id === id) s.enabled = v }) }
     P.BUILTIN_SERVICES.forEach(function (b) { on(b.id, b.group === 'interior' ? !!p.interior : !!p.exterior) })
     EXTERIOR_OTHER.forEach(function (id) { if (!p.exterior) on(id, false) })
+    if (!p.exterior) setRoofAddons(false)
     var anyQld = p.homes.qld
     QLD_EXTERIOR.forEach(function (id) { on(id, !!(anyQld && p.exterior)) })
     on('lead_test', !!anyQld); on('lead_safe', !!anyQld)
-    if (anyQld && p.exterior) { on('roof', true) }
+    if (anyQld && p.exterior) { on('roof', true); setRoofAddons(true) }
   }
   function houseOrder() {
     var key = { queenslander: 'qld', highset: 'qld', lowset: 'brick', townhouse: 'unit', unit: 'unit' }, h = state.profile.homes
@@ -97,6 +111,7 @@
     if (c === 'ceiling') return svcOn('ceiling')
     if (c === 'trim') return svcOn('trim') || svcOn('door') || svcOn('window') || svcOn('ext_trim') || svcOn('ext_door') || svcOn('ext_window')
     if (c === 'exterior') return svcOn('ext_wall') || state.services.some(function (s) { return !s.builtin && s.enabled && s.paint === 'exterior' })
+    if (c === 'roof') return state.services.some(function (s) { return s.enabled !== false && s.paint === 'roof' })
     return true
   }
   var EXTRA_SVC = { wall: 'interior_wall', ceiling: 'ceiling', trim: 'trim', door: 'door', window: 'window', ext_wall: 'ext_wall', ext_trim: 'ext_trim', ext_door: 'ext_door', ext_window: 'ext_window' }
@@ -513,6 +528,15 @@
     if (!c) { c = { service_id: 'roof', qty: '' }; j.custom.push(c) }
     c.qty = Math.round(Number(r.roof_area_m2) || 0); c.source = 'map'
     c.note = 'Aerial data' + (r.imagery_date ? ' (' + r.imagery_date + ')' : '') + (r.segments ? ', ' + r.segments + ' roof planes' : '') + (r.pitch_deg ? ', average pitch ' + r.pitch_deg + '°' : '') + (r.approximate ? '. The address match was approximate' : '') + (r.address ? '. Found: ' + r.address : '')
+    linkRoofQty(c.qty)
+  }
+  // Roof clean / sealer areas follow the roof area until the painter types their own.
+  function linkRoofQty(v) {
+    state.draft.job.custom.forEach(function (x, n) {
+      if (!x.linked) return
+      x.qty = v
+      var el = document.querySelector('[data-f="job.custom.' + n + '.qty"]'); if (el) el.value = v
+    })
   }
 
   function logoBox() {
@@ -661,7 +685,14 @@
     if (!sv) return ''
     var h = '<div class="room"><div class="head"><b style="flex:1">' + esc(sv.name) + '</b>' + (c.source === 'map' ? '<span class="tag photo">from aerial data</span>' : '') + '<button class="link red" data-act="rmcustom" data-i="' + i + '">&times;</button></div>'
     if (sv.unit === 'fixed') return h + '<div class="note">Fixed price ' + money(sv.rate) + '</div></div>'
-    return h + '<div class="row"><div><label>' + esc(unitShort(sv.unit)) + '</label>' + num(sv.unit === 'each' ? 1 : 'any') + 'data-f="job.custom.' + i + '.qty" data-clr="1" value="' + esc(c.qty) + '"></div></div>' + (c.note && c.source === 'map' ? '<div class="sum">' + esc(c.note) + '</div>' : '') + '</div>'
+    h += '<div class="row"><div><label>' + esc(unitShort(sv.unit)) + '</label>' + num(sv.unit === 'each' ? 1 : 'any') + 'data-f="job.custom.' + i + '.qty" data-clr="1" placeholder="not priced yet" value="' + esc(c.qty) + '"></div></div>'
+    if (c.note && c.source === 'map') h += '<div class="sum">' + esc(c.note) + '</div>'
+    if (sv.id === 'roof_clean' || sv.id === 'pressure_wash') h += '<div class="hint" style="margin-top:8px"><b>Fibro or asbestos-cement?</b> Never pressure clean it. It is illegal in every Australian state. If you are not sure what it is, have it tested first.</div>'
+    if (sv.id === 'roof') {
+      var more = state.services.filter(function (x) { return P.ROOF_ADDONS.indexOf(x.id) >= 0 && x.enabled !== false && !state.draft.job.custom.some(function (y) { return y.service_id === x.id }) })
+      if (more.length) h += '<div class="note" style="margin:10px 0 6px">Not in the price yet. Tap any this roof needs:</div><div class="chips">' + more.map(function (x) { return '<button class="chip" data-act="addroofx" data-id="' + esc(x.id) + '">+ ' + esc(x.name) + '</button>' }).join('') + '</div>'
+    }
+    return h + '</div>'
   }
 
   function sendBox() {
@@ -801,7 +832,7 @@
       h += '</select></div>'
     }
     h += '</div>'
-    if (sv.unit !== 'fixed' && sv.unit !== 'hour') h += '<div style="margin-top:8px"><label class="chk"><input type="checkbox" data-f="services.' + i + '.per_coat" data-bool="1"' + (sv.per_coat ? ' checked' : '') + '> Rate is per coat (multiplied by number of coats)</label></div>'
+    if (sv.unit !== 'fixed' && sv.unit !== 'hour' && !sv.single_coat) h += '<div style="margin-top:8px"><label class="chk"><input type="checkbox" data-f="services.' + i + '.per_coat" data-bool="1"' + (sv.per_coat ? ' checked' : '') + '> Rate is per coat (multiplied by number of coats)</label></div>'
     h += '<div style="margin-top:6px"><button class="link red" data-act="rmsvc" data-i="' + i + '">Remove this service</button></div>'
     return h
   }
@@ -828,11 +859,11 @@
       h += '<h2>What do you mostly paint?</h2><p class="note">This sets up your starting services and house types. You can change anything on the next screens.</p>' + profileBox()
     } else if (obStep === 3) {
       h += '<h2>What services do you offer?</h2><p class="note">Tick everything you do. You can add your own at the bottom, and change this any time.</p>'
-      ;[['interior', 'Interior'], ['exterior', 'Exterior'], ['qld', 'Queenslander & older homes'], ['other', 'Other work']].forEach(function (g) {
+      ;[['interior', 'Interior'], ['exterior', 'Exterior'], ['roof', 'Roofs'], ['qld', 'Queenslander & older homes'], ['other', 'Other work']].forEach(function (g) {
         h += '<h3>' + g[1] + '</h3>'
         state.services.forEach(function (sv, i) {
           if (sv.group !== g[0]) return
-          h += '<div style="margin:6px 0"><label class="chk"><input type="checkbox" data-f="services.' + i + '.enabled" data-bool="1"' + (sv.enabled !== false ? ' checked' : '') + '> ' + esc(sv.name) + '</label></div>'
+          h += '<div style="margin:6px 0"><label class="chk"><input type="checkbox" data-f="services.' + i + '.enabled" data-bool="1"' + (sv.id === 'roof' ? ' data-rerender="1"' : '') + (sv.enabled !== false ? ' checked' : '') + '> ' + esc(sv.name) + '</label></div>'
         })
       })
       h += '<button class="btn sec sm" style="margin-top:10px" data-act="addsvc">+ Add my own service</button>'
@@ -885,6 +916,10 @@
     var path = /^(org|rates|products|services|profile)\./.test(f) ? f : 'draft.' + f
     var realPath = path.replace(/^draft\.(customer|notes|height)/, 'draft.$1')
     setPath(realPath, v)
+    var cm = realPath.match(/^draft\.job\.custom\.(\d+)\.qty$/)
+    if (cm) { var cu = state.draft.job.custom[Number(cm[1])]; if (cu.service_id === 'roof') linkRoofQty(v); else delete cu.linked }
+    var sm = realPath.match(/^services\.(\d+)\.enabled$/)
+    if (sm && state.services[Number(sm[1])].id === 'roof') setRoofAddons(v)
     var changed = (el.dataset.room || el.dataset.clr) ? confirmSource(realPath.replace(/^draft\./, '')) : false
     save()
     if (tab === 'quote') {
@@ -932,6 +967,12 @@
       else { var sv0 = state.services.filter(function (x) { return x.id === ev.slice(2) })[0]; j.custom.push({ service_id: sv0.id, qty: sv0.unit === 'fixed' ? 1 : '' }) }
     }
     else if (act === 'rmcustom') j.custom.splice(i, 1)
+    else if (act === 'addroofx') {
+      var rs = state.services.filter(function (x) { return x.id === b.dataset.id })[0], rf = j.custom.filter(function (x) { return x.service_id === 'roof' })[0]
+      var row = { service_id: rs.id, qty: rs.unit === 'fixed' ? 1 : '' }
+      if (rs.unit === 'sqm') { row.qty = rf ? rf.qty : ''; row.linked = true }
+      j.custom.push(row)
+    }
     else if (act === 'addsvc') { state.services.push({ id: newId(), group: 'other', name: 'New service', unit: 'sqm', rate: 20, paint: null, per_coat: false, min_charge: 0, enabled: true }) }
     else if (act === 'rmsvc') { j.custom = j.custom.filter(function (c) { return c.service_id !== state.services[i].id }); state.services.splice(i, 1) }
     else if (act === 'obnext') { if (obStep === 2) applyProfile(); obStep++ }

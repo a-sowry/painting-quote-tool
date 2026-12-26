@@ -141,7 +141,7 @@ test('labour line amounts sum to labour cost', () => {
 
 test('resolvePaint falls back to defaults when the catalogue is empty', () => {
   const p = resolvePaint([])
-  assert.equal(Object.keys(p).length, 5)
+  assert.equal(Object.keys(p).length, P.PAINT_CATEGORIES.length)
   assert.ok(p.interior_wall.pack_price > 0)
 })
 
@@ -227,4 +227,21 @@ test('Queenslander ballpark: 3-bed interior with high ceilings lands in a sane r
   const rooms = P.roomsFromTemplate(P.HOUSE_TEMPLATES.find((t) => t.id === 'queenslander'))
   const q = calculateQuote({ ...base(), job: { rooms, coats: 2, heritage: true } })
   assert.ok(q.total > 7000 && q.total < 17000, 'total ' + q.total) // published Brisbane guides: ~9.5-16.5k for a 4BR interior
+})
+
+const roofServices = () => P.defaultServices().map((s) => (s.group === 'roof' ? { ...s, enabled: true } : s))
+const roofQuote = (custom, coats = 2) => calculateQuote({ rates: DEFAULT_RATES, organization: org, paint: resolvePaint(DEFAULT_PRODUCTS), services: roofServices(), job: { coats, custom } })
+
+test('roof painting uses roof coating, and the sealer goes on once whatever the finish coats', () => {
+  const q = roofQuote([{ service_id: 'roof', qty: 160 }, { service_id: 'roof_seal', qty: 160 }], 3)
+  const roof = q.paintLines.find((l) => l.category === 'roof'), seal = q.paintLines.find((l) => l.category === 'primer')
+  assert.equal(roof.litres, 66) // 160 x 3 x 1.1 / 8
+  assert.equal(seal.litres, 14.7) // 160 x 1 x 1.1 / 12
+  assert.ok(!q.paintLines.some((l) => l.category === 'exterior'))
+})
+
+test('a full roof repaint lands inside published Australian per-sqm guides', () => {
+  const q = roofQuote([{ service_id: 'roof', qty: 158 }, { service_id: 'roof_clean', qty: 158 }, { service_id: 'roof_seal', qty: 158 }])
+  const per = q.total / 158
+  assert.ok(per > 35 && per < 60, `$${per.toFixed(2)}/sqm`)
 })

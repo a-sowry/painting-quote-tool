@@ -51,6 +51,7 @@ const PAINT_CATEGORIES = [
   { id: 'ceiling', label: 'Ceilings' },
   { id: 'trim', label: 'Trim, doors & window frames' },
   { id: 'exterior', label: 'Exterior' },
+  { id: 'roof', label: 'Roof coating' },
   { id: 'primer', label: 'Primer / sealer' },
 ]
 
@@ -62,6 +63,8 @@ const DEFAULT_PRODUCTS = [
   { category: 'ceiling', name: 'Ceiling white flat', pack_size_l: 10, pack_price: 110, coverage_m2_per_l: 12, is_default: true },
   { category: 'trim', name: 'Semi-gloss enamel', pack_size_l: 4, pack_price: 120, coverage_m2_per_l: 12, is_default: true },
   { category: 'exterior', name: 'Exterior acrylic low sheen', pack_size_l: 10, pack_price: 230, coverage_m2_per_l: 10, is_default: true },
+  // $249 / 15L is the Bunnings shelf price of an acrylic roof coating (Dec 2026); coverage is an estimate.
+  { category: 'roof', name: 'Acrylic roof coating', pack_size_l: 15, pack_price: 249, coverage_m2_per_l: 8, is_default: true },
   { category: 'primer', name: 'Primer / sealer / undercoat', pack_size_l: 10, pack_price: 130, coverage_m2_per_l: 12, is_default: true },
 ]
 
@@ -112,6 +115,8 @@ const UNITS = [
   { id: 'hour', label: 'per hour', short: 'hrs' },
   { id: 'fixed', label: 'fixed price', short: '' },
 ]
+// Work that usually goes with painting a roof; offered as one-tap adds on the quote.
+const ROOF_ADDONS = ['roof_clean', 'roof_seal', 'roof_repair', 'roof_edge']
 const BUILTIN_SERVICES = [
   { id: 'interior_wall', group: 'interior', name: 'Interior walls', unit: 'sqm', rateKey: 'interior_wall_rate', builtin: true },
   { id: 'ceiling', group: 'interior', name: 'Ceilings', unit: 'sqm', rateKey: 'ceiling_rate', builtin: true },
@@ -127,7 +132,13 @@ const BUILTIN_SERVICES = [
 const STARTER_SERVICES = [
   { id: 'fence', group: 'other', name: 'Fences', unit: 'sqm', rate: 14, paint: 'exterior', per_coat: true, min_charge: 0 },
   { id: 'deck', group: 'other', name: 'Decks (stain / paint)', unit: 'sqm', rate: 22, paint: 'exterior', per_coat: true, min_charge: 0 },
-  { id: 'roof', group: 'other', name: 'Roof painting', unit: 'sqm', rate: 16, paint: 'exterior', per_coat: true, min_charge: 0 },
+  // Roof defaults land a full repaint (clean + sealer + 2 coats, before edge protection) near $45/sqm inc GST,
+  // inside published 2026 guides for metal roofs. single_coat = its paint goes on once, whatever the finish coats.
+  { id: 'roof', group: 'roof', name: 'Roof painting', unit: 'sqm', rate: 10, paint: 'roof', per_coat: true, min_charge: 0 },
+  { id: 'roof_clean', group: 'roof', name: 'Roof pressure clean', unit: 'sqm', rate: 4, paint: null, per_coat: false, min_charge: 0 },
+  { id: 'roof_seal', group: 'roof', name: 'Roof primer / sealer coat', unit: 'sqm', rate: 3, paint: 'primer', per_coat: false, single_coat: true, min_charge: 0 },
+  { id: 'roof_repair', group: 'roof', name: 'Roof repairs (rust, screws, tiles)', unit: 'hour', rate: 75, paint: null, per_coat: false, min_charge: 0 },
+  { id: 'roof_edge', group: 'roof', name: 'Roof edge protection', unit: 'm', rate: 30, paint: null, per_coat: false, min_charge: 0 },
   { id: 'balustrade', group: 'qld', name: 'Verandah balustrade & fretwork', unit: 'm', rate: 55, paint: 'exterior', per_coat: true, min_charge: 0 },
   { id: 'verandah_ceiling', group: 'qld', name: 'Verandah ceiling / soffit (VJ)', unit: 'sqm', rate: 18, paint: 'exterior', per_coat: true, min_charge: 0 },
   { id: 'lattice', group: 'qld', name: 'Lattice screens (under house)', unit: 'sqm', rate: 12, paint: 'exterior', per_coat: true, min_charge: 0 },
@@ -373,14 +384,14 @@ function calculateQuote({ rates, organization, job, paint, services, enabled }) 
     let cost = svc.unit === 'fixed' ? num(svc.rate) : qty * num(svc.rate) * passes
     if (num(svc.min_charge) > 0) cost = Math.max(num(svc.min_charge), cost)
     customLines.push({ label: svc.name, qty, unit: svc.unit, amount: round2(cost) })
-    if (svc.paint && svc.unit === 'sqm') coverage.push({ category: svc.paint, area: qty, passes: coats })
+    if (svc.paint && svc.unit === 'sqm') coverage.push({ category: svc.paint, area: qty, passes: svc.single_coat ? 1 : coats })
   }
   const customCost = customLines.reduce((t, l) => t + l.amount, 0)
 
   const paintLines = coverage
     .filter((c) => c.area > 0)
     .map((c) => {
-      const p = products[c.category]
+      const p = products[c.category] || products.exterior
       const litres = (c.area * c.passes * WASTAGE) / (Number(p.coverage_m2_per_l) || 12)
       const size = Number(p.pack_size_l) || 1
       const packs = Math.ceil(litres / size - 1e-9)
@@ -549,5 +560,5 @@ function roomFromPreset(preset, height = 2.4) {
   }
 }
 
-return { HOUSE_TEMPLATES, roomsFromTemplate, UNITS, BUILTIN_SERVICES, STARTER_SERVICES, defaultServices, DEFAULT_RATES, PAINT_CATEGORIES, DEFAULT_PRODUCTS, DOOR_OPENING_M2, WINDOW_OPENING_M2, DOOR_WIDTH_M, TRIM_WIDTH_M, DOOR_PAINT_M2, WINDOW_PAINT_M2, WASTAGE, CONDITIONS, STOREYS, EXTRA_KINDS, emptyRoom, emptyExterior, emptyExtra, measureExtra, measureRoom, productCostPerLitre, resolvePaint, calculateQuote, describeScope, hasEstimates, ROOM_PRESETS, CEILING_HEIGHTS, roomFromPreset }
+return { HOUSE_TEMPLATES, roomsFromTemplate, UNITS, ROOF_ADDONS, BUILTIN_SERVICES, STARTER_SERVICES, defaultServices, DEFAULT_RATES, PAINT_CATEGORIES, DEFAULT_PRODUCTS, DOOR_OPENING_M2, WINDOW_OPENING_M2, DOOR_WIDTH_M, TRIM_WIDTH_M, DOOR_PAINT_M2, WINDOW_PAINT_M2, WASTAGE, CONDITIONS, STOREYS, EXTRA_KINDS, emptyRoom, emptyExterior, emptyExtra, measureExtra, measureRoom, productCostPerLitre, resolvePaint, calculateQuote, describeScope, hasEstimates, ROOM_PRESETS, CEILING_HEIGHTS, roomFromPreset }
 })
