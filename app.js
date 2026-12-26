@@ -301,7 +301,8 @@
   }
   function canCallFns() { return !!(cloudUser || getCode()) }
   async function callFn(name, payload) {
-    var res = await fetch(cfg.SUPABASE_URL.replace(/\/$/, '') + '/functions/v1/' + name, { method: 'POST', headers: await fnHeaders(), body: JSON.stringify(payload) })
+    var slug = (cfg.FUNCTIONS && cfg.FUNCTIONS[name]) || name
+    var res = await fetch(cfg.SUPABASE_URL.replace(/\/$/, '') + '/functions/v1/' + slug, { method: 'POST', headers: await fnHeaders(), body: JSON.stringify(payload) })
     var b = {}; try { b = await res.json() } catch (e) {}
     if (!res.ok) throw new Error(b.error || 'That did not work (' + res.status + ').')
     return b
